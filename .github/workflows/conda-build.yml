@@ -16,7 +16,7 @@ jobs:
   build:
     name: ${{ matrix.CONFIG }}
     runs-on: ${{ matrix.runs_on }}
-    timeout-minutes: 360
+    timeout-minutes: 2880
     strategy:
       fail-fast: false
       max-parallel: 50
@@ -30,14 +30,23 @@ jobs:
             docker_run_args: 
             free_disk_space: skip
             os: ubuntu
-            pagefile_size: 0
+            pagefile_size: 16
             resize_partitions: False
-            runs_on: ['ubuntu-latest']
+            runs_on: ['depot-ubuntu-24.04-16']
             tools_install_dir: ~/miniforge3
     steps:
 
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Configure page file on Linux
+      if: matrix.os == 'ubuntu' && matrix.pagefile_size > 0
+      shell: bash
+      env:
+        PAGEFILE_SIZE: ${{ matrix.pagefile_size }}
+        GHA_RUNS_ON: ${{ join(matrix.runs_on, ' ') }}
+      run: |
+        .scripts/create_pagefile.sh "${PAGEFILE_SIZE}"
     - name: Configure binfmt_misc
       if: matrix.os == 'ubuntu'
       shell: bash
