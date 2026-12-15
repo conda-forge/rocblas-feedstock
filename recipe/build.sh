@@ -12,11 +12,6 @@ export PYTHONDONTWRITEBYTECODE=1
 export PIP_NO_INDEX=1
 export PIP_NO_BUILD_ISOLATION=1
 
-# Temporarily build only a single architecture (gfx1151) in staged-recipes so CI
-# stays within standard runner memory/time limits. Remove this override in the
-# feedstock once larger runners are available.
-CONDA_FORGE_DEFAULT_ROCM_GPU_TARGETS="gfx1151"
-
 # Expand xnack variants for gfx908 if present in CONDA_FORGE_DEFAULT_ROCM_GPU_TARGETS.
 # See https://github.com/ROCm/ROCm/issues/2358
 GPU_TARGETS_EXPANDED=""
@@ -41,6 +36,28 @@ fi
 echo "Original CONDA_FORGE_DEFAULT_ROCM_GPU_TARGETS: ${CONDA_FORGE_DEFAULT_ROCM_GPU_TARGETS:-}"
 echo "GPU_TARGETS option passed after rocblas adjustments: ${GPU_TARGETS_EXPANDED}"
 
+# Cap Tensile worker count by available RAM (~10 GiB per forked worker) to
+# avoid OOM when building all GPU architectures.
+AVAIL_MEM_KB=$(awk '/MemTotal:/ {print $2}' /proc/meminfo)
+if [[ -r /sys/fs/cgroup/memory.max ]]; then
+    CGROUP_MEM=$(cat /sys/fs/cgroup/memory.max)
+    if [[ "${CGROUP_MEM}" != "max" && "${CGROUP_MEM}" =~ ^[0-9]+$ ]]; then
+        CGROUP_MEM_KB=$(( CGROUP_MEM / 1024 ))
+        if (( CGROUP_MEM_KB < AVAIL_MEM_KB )); then
+            AVAIL_MEM_KB=${CGROUP_MEM_KB}
+        fi
+    fi
+fi
+AVAIL_MEM_GB=$(( AVAIL_MEM_KB / 1024 / 1024 ))
+TENSILE_JOBS=$(( AVAIL_MEM_GB / 10 ))
+if (( TENSILE_JOBS < 1 )); then
+    TENSILE_JOBS=1
+fi
+if (( TENSILE_JOBS > CPU_COUNT )); then
+    TENSILE_JOBS=${CPU_COUNT}
+fi
+echo "Tensile parallel jobs: ${TENSILE_JOBS} (${AVAIL_MEM_GB} GiB RAM, ${CPU_COUNT} CPUs)"
+
 # Parts of Tensile hardcode amdclang/amdclang++ by filename; see ROCm/rocm-libraries#944.
 ln -sf -- "${HIPCXX}" "${BUILD_PREFIX}/bin/amdclang++"
 ln -sf -- "${HIPCXX}" "${BUILD_PREFIX}/bin/amdclang"
@@ -54,12 +71,16 @@ cmake -GNinja ${CMAKE_ARGS} \
     -DCMAKE_CXX_COMPILER="${BUILD_PREFIX}/bin/amdclang++" \
     -DGPU_TARGETS="${GPU_TARGETS_EXPANDED}" \
     -DAMDGPU_TARGETS="${GPU_TARGETS_EXPANDED}" \
+    -DTensile_CPU_THREADS="${TENSILE_JOBS}" \
     -Dhipblaslt_path="${PREFIX}" \
     -DROCTRACER_INCLUDE_DIR=OFF \
     -DROCTX_LIBRARY=OFF \
     -Bbuild -S projects/rocblas
 cmake --build ./build --parallel "${CPU_COUNT}"
 cmake --install ./build
+
+# Drop build artifacts before rattler-build snapshots the staging work directory.
+rm -rf ./build
 
 rm -f -- "${BUILD_PREFIX}/bin/amdclang++"
 rm -f -- "${BUILD_PREFIX}/bin/amdclang"
