@@ -27,7 +27,7 @@ hip_compiler_version:
 libboost_devel:
 - '1.90'
 msgpack_cxx:
-- '7'
+- '9'
 python_min:
 - '3.11'
 target_platform:

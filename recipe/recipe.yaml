@@ -16,7 +16,7 @@ source:
     target_directory: shared/tensile
 
 build:
-  number: 2
+  number: 3
   skip:
     - not linux
     - hip_compiler_version in (None, "None")
